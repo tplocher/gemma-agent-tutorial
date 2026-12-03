@@ -1,5 +1,7 @@
 # Building a Coding Agent with Gemma 4
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24775040.svg)](https://doi.org/10.5281/zenodo.24775040)
+
 **An introduction to agent frameworks, worked through the Kaggle Gemma 4 Developer Agent competition**
 
 Thomas Plocher, assisted by Claude (Anthropic)
