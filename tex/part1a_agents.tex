@@ -1,0 +1,79 @@
+%======================================================================
+\section{Coding agents in one chapter}\label{sec:agents}
+%======================================================================
+\subsection{The task: from an issue to a passing test}
+A \emph{coding agent} receives a description of a problem in a software repository and changes the code until
+the problem is solved. Benchmarks such as SWE-bench~\cite{swebench} turned this into a measurable task. Each task is
+built from a real, merged pull request:
+\begin{itemize}
+\item the \textbf{problem statement} is the issue or pull-request text a developer would read;
+\item the \textbf{base commit} is the state of the repository just before the fix;
+\item the \textbf{reference patch} is the fix the maintainers merged (hidden from the agent);
+\item the \textbf{test patch} adds or changes tests that fail before the fix and pass after it (hidden as well).
+\end{itemize}
+The agent works on a checkout of the base commit. Its output is a \emph{patch} (a \texttt{git diff}). A grader applies the
+patch to a fresh checkout, adds the hidden tests and runs them: the task is \emph{resolved} if they pass. Nothing
+else counts: not the explanation, not partial progress, not elegant code that fails a test.
+
+\subsection{The agent loop}
+A language model cannot run code by itself. An agent therefore alternates between the model and the computer, in
+the pattern known as ReAct (reason, act, observe)~\cite{react}:
+\begin{center}
+\begin{tikzpicture}[
+ box/.style={draw=accent!65,fill=pale,rounded corners=2pt,align=center,text width=32mm,minimum height=12mm,font=\small},
+ arrow/.style={-{Latex[length=2mm]},thick,draw=accent}, lab/.style={font=\scriptsize,color=muted,align=center}]
+ \node[box] (ctx) {\textbf{context}\\system prompt, task,\\all calls and results};
+ \node[box,right=16mm of ctx] (model) {\textbf{model}\\reasons, chooses\\the next tool call};
+ \node[box,right=16mm of model] (env) {\textbf{environment}\\runs the tool in\\the repository};
+ \node[box,below=9mm of model] (stop) {\textbf{stop}\\submit patch, or\\budget exhausted};
+ \draw[arrow] (ctx) -- node[above,lab]{request} (model);
+ \draw[arrow] (model) -- node[above,lab]{tool call} (env);
+ \draw[arrow] (env.north) to[bend right=22] node[above,lab]{result appended to the context} (ctx.north);
+ \draw[arrow] (model) -- (stop);
+\end{tikzpicture}
+\end{center}
+Modern models are trained for \emph{tool calling}: the request lists the available tools with a JSON schema, and the
+model answers either with text or with a structured call such as
+\begin{lstlisting}
+{"name": "run_command", "arguments": {"command": "grep -n parse src/app.py"}}
+\end{lstlisting}
+The program around the model, the \emph{harness} or \emph{scaffold}, executes the call, appends the result to the
+conversation and asks the model again. Three practical limits shape every agent:
+\begin{itemize}
+\item \textbf{Budgets.} A run is limited in tool calls, model turns and wall-clock time.
+\item \textbf{Context.} Every call and result stays in the conversation, which grows until it no longer fits the
+ model's context window. Harnesses truncate long tool output and summarise (``compact'') old turns.
+\item \textbf{Termination.} The agent must decide when it is done and hand in its patch.
+\end{itemize}
+
+\subsection{A complete agent in 75 lines}
+Listing~\ref{lst:mini} is a working agent. It talks to any OpenAI-compatible server with tool calling (vLLM, MLX,
+or a hosted API), gives the model a shell and a \tn{submit_patch} tool, and returns the diff. It is not
+competition-ready, but every agent framework, including the one the competition uses, implements exactly these
+three steps: ask the model (line~50), execute the requested tool (line~62), append the observation (line~63).
+
+\lstinputlisting[style=py,caption={\tn{mini_agent.py}: the agent loop without a framework.},label=lst:mini,
+ captionpos=b,basicstyle=\ttfamily\scriptsize]{../code/mini_agent.py}
+
+What a real harness adds, and what the rest of this tutorial explains for the competition's harness: an isolated
+sandbox per task; a robust file-editing tool; budget accounting and warnings; context compaction; recovery from
+malformed or missing tool calls (``nudges''); patch extraction that ignores scratch and test files; and a separate,
+tamper-proof verification step. Section~\ref{sec:framework} organises these parts into the components of an agent framework.
+
+\subsection{Design choices that matter}
+\begin{itemize}
+\item \textbf{The interface.} SWE-agent~\cite{sweagent} showed that the design of the tools (the ``agent-computer
+ interface'': how files are viewed, searched and edited, and how errors are reported) changes results as much as
+ the model does. In this competition the tools are fixed; you choose which ones to expose and how to describe their
+ use in the prompt.
+\item \textbf{Agent or pipeline.} Agentless~\cite{agentless} solves the same tasks with a fixed sequence of
+ localisation, repair and validation instead of a free loop. The competition's sequential and loop agent types make
+ such structures possible in a declarative package.
+\item \textbf{Reasoning before acting.} Letting the model write out intermediate reasoning
+ (chain of thought~\cite{cot}) and spending more computation at inference time~\cite{snell} can improve results.
+ Gemma~4 has a ``thinking'' mode with a token budget per step; it was the most promising setting in our experiments
+ (Section~\ref{sec:casestudy}).
+\item \textbf{Training.} Open models can be fine-tuned on agent trajectories~\cite{swegym,swesmith}; whether this
+ helps depends strongly on the data (Section~\ref{sec:lora}).
+\end{itemize}
+

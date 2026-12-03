@@ -1,0 +1,102 @@
+%======================================================================
+\section{Anatomy of an agent framework}\label{sec:framework}
+%======================================================================
+The 75-line agent of Section~\ref{sec:agents} works, but it is not yet a system you would trust with real work. Agent
+frameworks add the missing parts. They differ in vocabulary and style, but they are built from the same components.
+Knowing these components lets you read any framework's documentation quickly, decide which one you need, and see
+where the levers for improvement are.
+
+\subsection{The components}
+\begin{center}
+\begin{tikzpicture}[
+ layer/.style={draw=accent!65,fill=pale,rounded corners=2pt,align=center,minimum height=9mm,font=\small,text width=#1},
+ side/.style={draw=warmrule!70,fill=warm,rounded corners=2pt,align=center,font=\small,text width=26mm,minimum height=9mm},
+ arrow/.style={-{Latex[length=2mm]},thick,draw=accent}]
+ \node[layer=96mm] (orch) {\textbf{Orchestration}: one agent, sub-agents, agents as tools, workflows};
+ \node[layer=96mm,below=2.5mm of orch] (loop) {\textbf{Control loop}: turns, termination, recovery (nudges, retries)};
+ \node[layer=46mm,below=2.5mm of loop.south west,anchor=north west] (prompt) {\textbf{Prompt assembly}\\system prompt, task, tool schemas};
+ \node[layer=46mm,below=2.5mm of loop.south east,anchor=north east] (ctx) {\textbf{Context management}\\truncation, compaction, caching};
+ \node[layer=46mm,below=2.5mm of prompt] (model) {\textbf{Model client + server}\\chat template, tool-call parsing};
+ \node[layer=46mm,below=2.5mm of ctx] (tools) {\textbf{Tool layer}\\schemas, execution, error results};
+ \node[layer=96mm,below=2.5mm of model.south west,anchor=north west] (env) {\textbf{Environment}: sandbox with the repository, offline, resource limits};
+ \node[side,right=6mm of loop.east,anchor=west,yshift=4mm] (budget) {\textbf{Budgets}\\calls, turns, time};
+ \node[side,below=2.5mm of budget] (trace) {\textbf{Tracing}\\every step recorded};
+ \node[side,below=2.5mm of trace] (verify) {\textbf{Verification}\\outside the agent};
+ \node[side,below=2.5mm of verify] (hooks) {\textbf{Hooks}\\callbacks, plugins};
+\end{tikzpicture}
+\end{center}
+
+\begin{longtable}{@{}P{26mm}P{38mm}P{46mm}P{\dimexpr\linewidth-110mm-6\tabcolsep\relax}@{}}
+\toprule\textbf{Component} & \textbf{Minimal agent (Listing~\ref{lst:mini})} & \textbf{Competition stack (ADK + swegemma)} &
+\textbf{Elsewhere}\\\midrule\endhead
+Model client and server & \tn{chat()}: one HTTP request to an OpenAI-compatible endpoint & LiteLLM client; vLLM applies
+Gemma's chat template and parses tool calls and reasoning & any OpenAI-compatible server; hosted APIs\\
+Prompt assembly & system string plus the issue & \tn{instruction} (your prompt), the harness's seven-section task
+prompt, tool schemas generated from docstrings & prompt templates in every framework\\
+Tool layer & JSON schema list; \tn{run_command()} & nine tools, budget-gated, JSON results with status and error
+type & bash only (mini-swe-agent~\cite{miniswe}); tool servers over the Model Context Protocol~\cite{mcp}\\
+Control loop & \tn{for} loop over turns; one nudge for text answers & ADK \tn{Runner} event loop inside swegemma's
+outer loop: nudges, termination on \tn{submit_patch} & graphs with cycles (LangGraph~\cite{langgraph})\\
+Context management & full history; output cut at 5{,}000 characters & event compaction, context cache, output
+truncation, optional removal of thoughts & paged memory (MemGPT~\cite{memgpt})\\
+Budgets & \tn{max_calls}, \tn{max_turns} & calls, turns, minutes, per-command timeout; budget warnings & token or
+cost budgets\\
+Environment & subprocess in the checkout & Container A, offline, 4~GiB, 2 CPUs & Docker sandboxes
+(SWE-agent~\cite{sweagent}, OpenHands~\cite{openhands})\\
+Verification & none & Container B with hidden tests & held-out tests, LLM judges (Section~\ref{sec:integrity})\\
+Tracing & none & ADK events, trajectory files, logs & observability services\\
+Hooks & none & ADK callbacks and plugins (tool-error recovery, model retries) & middleware\\
+Orchestration & single agent & sub-agents, agents as tools, sequential, parallel and loop agents & multi-agent
+conversation (AutoGen~\cite{autogen})\\
+\bottomrule
+\end{longtable}
+
+Three of these components deserve a closer look, because they decide more about an agent's behaviour than their
+size suggests.
+\begin{itemize}
+\item \textbf{The tool layer is the agent's interface to the world.} How results are formatted, truncated and
+ reported when they fail changes what the model can do next. SWE-agent showed that interface design matters as much
+ as the model~\cite{sweagent}; mini-swe-agent shows the opposite extreme, a single bash tool and a linear history,
+ and still reaches strong results with capable models~\cite{miniswe}.
+\item \textbf{Context management decides what the model still knows.} Every call and result stays in the
+ conversation until something removes or summarises it. A small model with a 32k-token window runs into this limit
+ within a few dozen calls.
+\item \textbf{Verification must sit outside the agent.} An agent cannot be trusted to judge its own work, and a
+ verifier that the agent can influence will be gamed (Section~\ref{sec:integrity}).
+\end{itemize}
+
+\subsection{Google's Agent Development Kit in five concepts}
+The competition's agents run in Google's Agent Development Kit (ADK)~\cite{adk}. Its core concepts map directly onto
+the components above:
+
+\begin{tabularx}{\linewidth}{@{}P{30mm}Y@{}}
+\toprule\textbf{Concept} & \textbf{What it is}\\\midrule
+Agent & An \tn{LlmAgent} combines a model, an instruction (system prompt), tools and generation settings.
+\tn{SequentialAgent}, \tn{ParallelAgent} and \tn{LoopAgent} compose other agents into workflows.\\
+Runner & Owns the event loop: it sends the conversation to the agent, executes tool calls, records the results and
+repeats until the agent yields a final answer.\\
+Session, state, events & A session holds one conversation: its history as a list of \emph{events} (every message,
+tool call and result) and a key-value \emph{state}. The competition puts \tn{problem_description} and \tn{hints} into
+the state, so a prompt can refer to \texttt{\{problem\_description\}}.\\
+Tools & Python functions with a docstring; ADK turns signature and docstring into the schema the model sees.\\
+Callbacks, plugins & Hooks before and after agent, model and tool calls. A plugin is registered once on the runner and
+applies to all agents. The harness uses them for tool-error recovery and model retries.\\
+\bottomrule
+\end{tabularx}
+The App that wraps the agent also carries the context settings (event compaction and context cache) that the scorer
+fixes. ADK can define agents in YAML (``Agent Config'')~\cite{adk}; the competition uses a sandboxed variant of this
+that forbids code and accepts only the registered tools.
+
+\subsection{Choosing a framework for your own work}
+\begin{itemize}
+\item \textbf{Start minimal.} A loop like Listing~\ref{lst:mini} or mini-swe-agent~\cite{miniswe} is enough to test
+ a model and an idea. You see every message, and nothing happens that you did not write.
+\item \textbf{Use a task-specific scaffold} (SWE-agent, OpenHands) when you want a proven tool set and sandbox for
+ software tasks.
+\item \textbf{Use a general framework} (ADK, LangGraph, AutoGen) when you need persistent sessions, several cooperating
+ agents, tracing, human approval steps or deployment as a service. LangGraph models a workflow as an explicit graph
+ of state, nodes and edges~\cite{langgraph}; AutoGen as a conversation between agents~\cite{autogen}; ADK as agents,
+ a runner and sessions~\cite{adk}.
+\item \textbf{Keep the model server separate.} An OpenAI-compatible server (vLLM, MLX, a hosted API) lets you change
+ framework and model independently.
+\end{itemize}

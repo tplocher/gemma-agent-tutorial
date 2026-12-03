@@ -1,0 +1,335 @@
+%======================================================================
+\section{Tuning parameters}\label{sec:parameters}
+%======================================================================
+Every lever a package can pull, ordered by the components of Section~\ref{sec:framework}, with what it does and what
+we observed with Gemma~4 31B. ``Best'' is the configuration that scored highest for us (Appendix~\ref{app:package}).
+
+{\small\begin{longtable}{@{}P{33mm}P{27mm}P{22mm}P{\dimexpr\linewidth-82mm-6\tabcolsep\relax}@{}}
+\toprule\textbf{Parameter} & \textbf{Where / range} & \textbf{Best} & \textbf{What it does; what we observed}\\\midrule\endhead
+\multicolumn{4}{@{}l}{\textbf{Model}}\\
+model size & \tn{agent.yaml}; 31B, 12B, E4B, E2B & 31B & 31B solved 6 of 17 test tasks, E4B 2 of 17, and E4B was not
+faster in the scorer's setup.\\\midrule
+\multicolumn{4}{@{}l}{\textbf{Reasoning} (\tn{thinking_config})}\\
+\tn{thinking_budget} & 0--32{,}768 tokens & 4{,}096 & Tokens the model may reason before each reply. The strongest
+lever: 1{,}024 raised practice passes from 42 to 55\,\% (2.2$\times$ run time); 4{,}096 with thoughts kept
+produced our best public scores (0.18, 0.15).\\
+\tn{include_thoughts} & true / false & true & \tn{true} keeps earlier reasoning in the conversation, so the model
+can build on it; it costs context.\\
+\tn{max_output_tokens} & 1--32{,}768 & 8{,}192 & Must hold thoughts plus a complete tool call; a cut-off reply loses its
+call.\\\midrule
+\multicolumn{4}{@{}l}{\textbf{Sampling}}\\
+\tn{temperature} & $\ge0$ & 0.2 with thinking; 1.0 without & Without thinking, 0.2 made the 31B repeat identical
+commands (19\,\% of calls) and 1.0 reduced this to 4\,\%. With thinking, the public recipe uses 0.2 successfully. 0.7
+and 1.0 performed the same without thinking.\\
+\tn{top_p}, \tn{top_k} & $[0,1]$, $\ge1$ & 0.95, default & Google's recommended values are 0.95 and 64; not varied.\\\midrule
+\multicolumn{4}{@{}l}{\textbf{Budgets} (\tn{eval_config.yaml})}\\
+\tn{max_tool_calls} & default 100 & 28 & 24, 60 and 100 calls solved the same 5 of 17 tasks without thinking; more
+calls fed the loops. 40 calls cost 1.4--1.7$\times$ the time without benefit.\\
+\tn{max_time_minutes} & default 60 & 8 & The global 12-hour limit allows about 6 minutes per task on average; a
+short cap protects the whole submission.\\
+\tn{max_turns} & default 500 & 80 & Counts free calls too; set it well above the call budget.\\
+\tn{timeout_seconds} & default 300 & 240 & Per command; long enough for a targeted test.\\\midrule
+\multicolumn{4}{@{}l}{\textbf{Prompt and tools}}\\
+procedure & free text & six steps & Defines the workflow (Section~\ref{sec:package}). Added rules (a call plan, a
+localisation rule) changed nothing measurable; our prompt and the public recipe's longer prompt scored alike.\\
+tool set & subset of 9 & 5 tools & \tn{run_command} covers reading and searching. Other teams found the graph tools
+rarely used~\cite{graphcomp}.\\\midrule
+\multicolumn{4}{@{}l}{\textbf{Orchestration and weights}}\\
+sub-agents, skills & YAML & none & All agents of a task share one budget and one clock; not tested by us.\\
+LoRA adapter & rank $\le128$, $<3$\,GiB & none & Three adapters trained on the model's own successful runs all lowered
+the pass rate (Section~\ref{sec:lora}).\\\midrule
+\multicolumn{4}{@{}l}{\textbf{Fixed by the scorer}}\\
+context length, compaction & --- & --- & 32{,}768 tokens; compaction every 15 events above 14{,}336 tokens.\\
+\bottomrule
+\end{longtable}}
+
+%======================================================================
+\section{Case study: what worked and what did not}\label{sec:casestudy}
+%======================================================================
+Our own experiments, as an example of the workflow of Sections~\ref{sec:local}--\ref{sec:measuring}. Numbers are
+passes over runs; ``better/worse'' counts the tasks on which the variant passed more or less often than the base in
+the same experiment; $p$ is the two-sided exact sign test.
+
+\subsection{Budgets were not the problem}
+The first package (temperature 0.2, 24 calls, 15 minutes, no thinking) scored 0.12 on the public leaderboard. Raising
+the call budget to 60 or 100 solved exactly the same 5 of 17 test tasks. The traces showed why: the model repeated
+identical commands. In one task it confirmed the cause of the bug at call~13 and then re-ran the same check 74 more
+times; when the budget warning appeared at call~91, it wrote the correct two-line fix at call~92. More calls only made
+the loops longer. Google's recommended sampling removed most repeats and solved 7 of 17; adding a small thinking
+budget solved 8 of 17.
+
+\subsection{The leaderboard}
+{\small\begin{tabularx}{\linewidth}{@{}P{38mm}Yr@{}}
+\toprule\textbf{Configuration} & \textbf{Settings} & \textbf{Public score}\\\midrule
+baseline & temperature 0.2, no thinking, 24 calls / 15 min & 0.12, 0.10, 0.08, 0.08, 0.08\\
+recommended sampling & temperature 1.0, top-k 64; 24 calls / 15 min & 0.08\\
+recommended sampling, short & as above, 60 calls / 5 min & 0.08\\
+fewer calls & baseline with 20 calls / 34 turns & 0.08\\
+LoRA adapter & recommended sampling + adapter (rank 16, all layers) & 0.03\\
+larger budget & recommended sampling, 40 calls / 20 min & 0.06\\
+thinking 1{,}024 & recommended sampling + thinking 1{,}024, thoughts dropped & 0.12\\
+\textbf{thinking 4{,}096} & our prompt with the public recipe's settings: temperature 0.2, thinking 4{,}096 with
+thoughts kept, 8{,}192 output tokens, 28 calls / 8 min & \textbf{0.18, 0.15}\\
+public recipe & a public notebook's prompt and the same settings~\cite{budgetaware} & 0.15\\
+\bottomrule
+\end{tabularx}}
+Our two final selections were ``thinking 4{,}096'' and ``public recipe''; the final private score was 0.15.
+
+\subsection{Local comparisons}
+{\small\begin{longtable}{@{}P{40mm}P{34mm}rrcr@{}}
+\toprule\textbf{Variant (vs base)} & \textbf{Tasks} & \textbf{Base} & \textbf{Variant} & \textbf{Better/worse} &
+\textbf{$p$}\\\midrule\endhead
+thinking, budget 1{,}024 & 62 practice, 4$\times$L4 & 30/71 & 39/71 & 17 / 9 & 0.17\\
+call plan + localisation rule & 62 practice, 4$\times$L4 & 56/100 & 57/100 & 13 / 11 & 0.84\\
+call plan only & 39 practice, Mac & 40/78 & 39/78 & 11 / 9 & 0.82\\
+call plan + localisation rule & 39 practice, Mac & 40/78 & 44/78 & 15 / 10 & 0.42\\
+40 calls, 20 min & 39 practice, Mac & 40/78 & 33/78 & 9 / 14 & 0.41\\
+temperature 0.7 & 39 practice, Mac & 40/78 & 40/78 & 11 / 12 & 1.00\\
+40 calls, 20 min & 57 public, Mac & 37/114 & 39/114 & 5 / 6 & 1.00\\
+call plan + localisation rule & 57 public, Mac & 37/114 & 36/114 & 3 / 5 & 0.73\\
+LoRA, 61\,M parameters & 57 public, Mac & 37/114 & 18/114 & 1 / 13 & 0.002\\
+LoRA, 0.34\,M parameters & 57 public, Mac & 37/114 & 17/114 & 1 / 14 & 0.001\\
+\bottomrule
+\end{longtable}}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[ybar, width=\linewidth, height=58mm, ymin=0, ymax=70, bar width=8pt,
+ ylabel={runs passed, \%}, symbolic x coords={think,v2k,v1,v2m,b40m,t07,b40p,v2p,l2,l3}, xtick=data,
+ xticklabels={{thinking\\L4},{plan+loc.\\L4},{plan\\Mac pr.},{plan+loc.\\Mac pr.},{40 calls\\Mac pr.},{t 0.7\\Mac pr.},
+ {40 calls\\public},{plan+loc.\\public},{LoRA\\61M},{LoRA\\0.3M}},
+ xticklabel style={font=\scriptsize,align=center}, yticklabel style={font=\scriptsize}, ylabel style={font=\scriptsize},
+ legend style={font=\scriptsize,at={(0.99,0.97)},anchor=north east,legend columns=2,draw=none},
+ nodes near coords, nodes near coords style={font=\tiny}, every node near coord/.append style={/pgf/number format/fixed,/pgf/number format/precision=0},
+ enlarge x limits=0.06, axis lines*=left]
+\addplot[fill=rulegray,draw=muted] coordinates {(think,42.3) (v2k,56.0) (v1,51.3) (v2m,51.3) (b40m,51.3) (t07,51.3) (b40p,32.5) (v2p,32.5) (l2,32.5) (l3,32.5)};
+\addplot[fill=accent!70,draw=accent] coordinates {(think,54.9) (v2k,57.0) (v1,50.0) (v2m,56.4) (b40m,42.3) (t07,51.3) (b40p,34.2) (v2p,31.6) (l2,15.8) (l3,14.9)};
+\legend{base, variant}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\subsection{Fine-tuning on the agent's own successes}\label{sec:lora}
+A tempting idea: run the agent many times, keep the successful trajectories and fine-tune the model on them
+(rejection-sampling fine-tuning, as in STaR~\cite{star}), with LoRA~\cite{lora} adapters that the scorer can serve.
+We trained three adapters on Apple Silicon with MLX:
+{\small\begin{tabularx}{\linewidth}{@{}lYP{30mm}P{26mm}P{26mm}@{}}
+\toprule & \textbf{Adapter} & \textbf{Data} & \textbf{Validation loss} & \textbf{Result}\\\midrule
+1 & rank 16, all 60 layers, 122\,M param. & 71 examples, 23 tasks & 0.175 $\rightarrow$ 0.185 & leaderboard 0.03\\
+2 & rank 8, all layers, 61\,M & 416 examples, 132 tasks & 0.130 $\rightarrow$ 0.118 & 18/114 vs 37/114\\
+3 & rank 1, last 8 layers, 2 matrices, 0.34\,M & 416 examples, 132 tasks & 0.130 $\rightarrow$ 0.099 & 17/114 vs 37/114\\
+\bottomrule
+\end{tabularx}}
+All three made the agent worse, adapter~3 despite the lowest validation loss. The successful runs came mostly from
+small practice repositories, and the adapters learned their habits, which do not carry over to larger code bases. A
+falling validation loss measured similarity to successful runs on similar tasks, not success on new ones. Other teams
+reported the same: adapters trained on Gemma's own solved runs, and even on runs of a much larger model, tied or lost
+against prompt-only agents~\cite{lorathread}. Published gains from training on agent trajectories~\cite{swegym,swesmith,r2egym} used
+thousands of tasks; at the scale of a competition entry, fine-tuning was not the lever.
+
+%======================================================================
+\section{Lessons}\label{sec:lessons}
+%======================================================================
+\subsection{From our own work}
+\begin{enumerate}
+\item \textbf{Copy the scorer before measuring}: same harness version, Python version, checkpoint, chat template,
+ context management and budgets. Compare one recorded model request from your setup with one from the real scorer.
+\item \textbf{Run the environment controls} (known fix passes, no fix fails) on every machine and task set.
+\item \textbf{Read trajectories before tuning.} The repetition loops were obvious in the first traces and invisible in
+ the scores.
+\item \textbf{Settings that change how the model reasons beat instructions about what to do.} Thinking was the only
+ lever that moved our results; prompt rules did not.
+\item \textbf{Treat a single score as one sample}, and compare arms fresh, interleaved, paired, with a held-out set.
+\item \textbf{Count time as a constraint}: report the run time of every variant against the global limit.
+\item \textbf{Survey public work early.} The best-performing settings had been public for a month before we adopted
+ them.
+\end{enumerate}
+
+\subsection{From the competition's research track}
+\begin{itemize}
+\item \textbf{Small agents act on what they are shown, not on instructions to go and find it}~\cite{movingfailures}.
+ Put facts into the context (search results, failing test output, candidate files) instead of telling the model to
+ look for them.
+\item \textbf{Loops waste the budget.} A large share of tool calls can be spent in chains of identical calls; measure
+ this ``spin'' in your traces~\cite{tokenbuyback}.
+\item \textbf{Self-judging is unreliable.} A model rates its own failing patches highly~\cite{rubberstamp}; use tests
+ or a different model as a judge.
+\item \textbf{Scaffolding helps small models more than large ones}~\cite{scaffolding}: a pre-registered study found a
+ gain for E4B but none detectable for the larger models.
+\item \textbf{Most claimed improvements are within noise}~\cite{noisestudy,ccc}.
+\end{itemize}
+
+%======================================================================
+\section{Building your own agent}\label{sec:ownagent}
+%======================================================================
+\subsection{What you can reuse}
+\begin{tabularx}{\linewidth}{@{}P{42mm}Y@{}}
+\toprule\textbf{From this tutorial} & \textbf{Reuse for}\\\midrule
+The component model (Section~\ref{sec:framework}) & A checklist for any agent: which component does what, and where
+the levers are.\\
+\tn{mini_agent.py} & A starting point for any tool-using agent against an OpenAI-compatible server; swap the tools and
+the prompt.\\
+Model serving (Step 3) & Running an open model locally with its official chat template and tool-call parsing.\\
+The environment controls (Step 4) & Checking any task set with a known fix and no fix before trusting results.\\
+\tn{run_one_task.py} & A template for driving an existing harness faithfully from your own scripts.\\
+Practice-task mining (Section~\ref{sec:practice}) & Building an evaluation or training set from merged pull requests
+of any Python project.\\
+\tn{compare_arms.py} and Section~\ref{sec:measuring} & Deciding between two agent versions with paired, exact
+statistics.\\
+The verifier defences (Section~\ref{sec:integrity}) & Designing an evaluation that an agent cannot game.\\
+\bottomrule
+\end{tabularx}
+What does \emph{not} transfer directly: the competition's nine tools and budgets, the sandboxed YAML format (plain ADK
+accepts Python agents and any tools), and the specific numbers of our case study, which hold for Gemma~4 31B in this
+scorer only.
+
+\subsection{What this tutorial does not cover}
+Agent development is broader than this competition allowed. Areas worth studying next:
+\begin{longtable}{@{}P{38mm}P{\dimexpr\linewidth-38mm-2\tabcolsep\relax}@{}}
+\toprule\textbf{Area} & \textbf{What it is about; where to start}\\\midrule\endhead
+Planning and search & Exploring several solution paths instead of one linear trajectory, and backtracking: tree search
+over agent steps (SWE-Search~\cite{swesearch}); self-reflection between attempts (Reflexion~\cite{reflexion}).\\
+Pipelines versus agents & Fixed localisation--repair--validation pipelines as strong, cheap baselines
+(Agentless~\cite{agentless}); when to use workflows instead of free agents~\cite{buildingagents}.\\
+Memory and long context & Keeping knowledge beyond the context window: paging and summarisation
+(MemGPT~\cite{memgpt}).\\
+Multi-agent systems & Several specialised agents cooperating (AutoGen~\cite{autogen}); explicit graphs of agent steps
+(LangGraph~\cite{langgraph}).\\
+Tool ecosystems & Standard interfaces between agents and tools or data sources (Model Context Protocol~\cite{mcp});
+interface design (SWE-agent~\cite{sweagent}).\\
+Verifiers and test generation & Choosing between candidate patches with test-based and model-based verifiers
+(R2E-Gym~\cite{r2egym}, SWE-Gym~\cite{swegym}); evaluating whether ``solved'' really means
+solved~\cite{solvedissues}.\\
+Training agents & Supervised training on trajectories at scale (SWE-Gym~\cite{swegym}, SWE-smith~\cite{swesmith});
+reinforcement learning on software history (SWE-RL~\cite{swerl}); task supply for training
+(SWE-rebench~\cite{swerebench}).\\
+Safety and integrity & Reward hacking and its detection (METR~\cite{metr}, EvilGenie~\cite{evilgenie}); sandboxing
+agents that execute code.\\
+Serving efficiency & Faster inference for agent loops: batching, prefix caching and memory management
+(vLLM~\cite{vllm,vllmdocs}).\\
+Evaluation science & Contamination-free benchmarks~\cite{swerebench}, error bars~\cite{miller,bowyer}, and the role
+of competitions in rigorous evaluation~\cite{sculley}.\\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Further reading}\label{sec:further}
+%======================================================================
+\begin{description}[leftmargin=0pt,itemsep=4pt]
+\item[Start here.] Anthropic, \emph{Building effective agents}~\cite{buildingagents}: workflows versus agents, in
+ practical terms. Yao et al., ReAct~\cite{react}: the reason--act--observe loop.
+\item[Coding agents.] Jimenez et al., SWE-bench~\cite{swebench}; Yang et al., SWE-agent~\cite{sweagent}; the minimal
+ mini-swe-agent~\cite{miniswe}; Xia et al., Agentless~\cite{agentless}; Wang et al., OpenHands~\cite{openhands}.
+\item[Frameworks.] Google ADK documentation~\cite{adk}; LangGraph~\cite{langgraph}; AutoGen~\cite{autogen}; the Model
+ Context Protocol~\cite{mcp}.
+\item[Reasoning and search.] Wei et al., chain of thought~\cite{cot}; Snell et al., test-time compute~\cite{snell};
+ Reflexion~\cite{reflexion}; SWE-Search~\cite{swesearch}.
+\item[Training.] STaR~\cite{star}; LoRA~\cite{lora}; SWE-Gym~\cite{swegym}; SWE-smith~\cite{swesmith};
+ R2E-Gym~\cite{r2egym}; SWE-RL~\cite{swerl}.
+\item[Evaluation and integrity.] Miller~\cite{miller}; Bowyer et al.~\cite{bowyer}; Wang et al.~\cite{solvedissues};
+ METR~\cite{metr}; EvilGenie~\cite{evilgenie}; Sculley et al.~\cite{sculley}; the competition's winning
+ writeup~\cite{firstplace}.
+\item[This competition's research track.] \cite{noisestudy,ccc,localscreen,movingfailures,tokenbuyback,rubberstamp,
+ scaffolding,graphcomp}.
+\end{description}
+
+\begin{thebibliography}{99}
+\small\setlength{\itemsep}{2pt}
+\bibitem{repo} T. Plocher. \emph{gemma-agent-tutorial}: source, companion code and example package of this tutorial.
+\url{https://github.com/tplocher/gemma-agent-tutorial}.
+\bibitem{kaggle} Kaggle. \emph{Google -- The Gemma 4 Developer Agent}, competition overview, rules and data.
+\url{https://www.kaggle.com/competitions/gemma-4-developer-agent}.
+\bibitem{harnessreadme} \emph{swegemma Evaluation Harness \& Competitor Guide} (\tn{HARNESS_README.md}), part of the
+competition data~\cite{kaggle}.
+\bibitem{gemmacard} Google DeepMind. \emph{Gemma 4 model card}. \url{https://ai.google.dev/gemma/docs/core/model_card_4}.
+\bibitem{unslothgemma} Unsloth. \emph{Gemma 4: how to run} (recommended sampling: temperature 1.0, top-p 0.95, top-k
+64). \url{https://unsloth.ai/docs/de/modelle/gemma-4}.
+\bibitem{firstplace} Yurnero, Alehandreus, Conor. \emph{[1st place solution] On the Robustness and Integrity of SWE
+Benchmarks}. Kaggle writeup, 2026.
+\url{https://www.kaggle.com/competitions/gemma-4-developer-agent/writeups/by-yurnero-alehandreus-conor}.
+\bibitem{budgetaware} flexonafft. \emph{Gemma 4 | Budget-Aware Coding Agent v2}. Kaggle notebook, 2026 (adapted from
+matterhorn3838, \emph{Gemma 4 SuperAgent}).
+\url{https://www.kaggle.com/code/flexonafft/gemma-4-budget-aware-coding-agent-v2}.
+\bibitem{swebench} C.\,E. Jimenez et al. \emph{SWE-bench: Can Language Models Resolve Real-World GitHub Issues?}
+ICLR 2024. \url{https://arxiv.org/abs/2310.06770}.
+\bibitem{react} S. Yao et al. \emph{ReAct: Synergizing Reasoning and Acting in Language Models}. ICLR 2023.
+\url{https://arxiv.org/abs/2210.03629}.
+\bibitem{sweagent} J. Yang et al. \emph{SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering}.
+NeurIPS 2024. \url{https://arxiv.org/abs/2405.15793}.
+\bibitem{miniswe} K. Lieret, C.\,E. Jimenez et al. \emph{mini-swe-agent: the minimal AI software engineering agent}.
+\url{https://github.com/SWE-agent/mini-swe-agent}.
+\bibitem{agentless} C.\,S. Xia, Y. Deng, S. Dunn, L. Zhang. \emph{Agentless: Demystifying LLM-based Software
+Engineering Agents}. 2024. \url{https://arxiv.org/abs/2407.01489}.
+\bibitem{openhands} X. Wang et al. \emph{OpenHands: An Open Platform for AI Software Developers as Generalist
+Agents}. ICLR 2025. \url{https://arxiv.org/abs/2407.16741}.
+\bibitem{adk} Google. \emph{Agent Development Kit documentation}: agents, runtime and event loop, sessions, callbacks,
+plugins, Agent Config. \url{https://adk.dev}.
+\bibitem{langgraph} LangChain. \emph{LangGraph documentation}. \url{https://docs.langchain.com/oss/python/langgraph}.
+\bibitem{autogen} Q. Wu et al. \emph{AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation}.
+2023. \url{https://arxiv.org/abs/2308.08155}.
+\bibitem{mcp} \emph{Model Context Protocol specification}. \url{https://modelcontextprotocol.io/specification}.
+\bibitem{memgpt} C. Packer et al. \emph{MemGPT: Towards LLMs as Operating Systems}. 2023.
+\url{https://arxiv.org/abs/2310.08560}.
+\bibitem{litellm} LiteLLM documentation. \url{https://docs.litellm.ai}.
+\bibitem{mlxlm} Apple. \emph{MLX-LM: run and fine-tune language models on Apple silicon}.
+\url{https://github.com/ml-explore/mlx-lm}.
+\bibitem{vllm} W. Kwon et al. \emph{Efficient Memory Management for Large Language Model Serving with
+PagedAttention}. SOSP 2023. \url{https://arxiv.org/abs/2309.06180}.
+\bibitem{vllmdocs} vLLM documentation. \url{https://docs.vllm.ai}.
+\bibitem{buildingagents} E. Schluntz, B. Zhang (Anthropic). \emph{Building effective agents}. 2024.
+\url{https://www.anthropic.com/engineering/building-effective-agents}.
+\bibitem{cot} J. Wei et al. \emph{Chain-of-Thought Prompting Elicits Reasoning in Large Language Models}. NeurIPS
+2022. \url{https://arxiv.org/abs/2201.11903}.
+\bibitem{snell} C. Snell et al. \emph{Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling
+Model Parameters}. 2024. \url{https://arxiv.org/abs/2408.03314}.
+\bibitem{reflexion} N. Shinn et al. \emph{Reflexion: Language Agents with Verbal Reinforcement Learning}. NeurIPS
+2023. \url{https://arxiv.org/abs/2303.11366}.
+\bibitem{swesearch} A. Antoniades et al. \emph{SWE-Search: Enhancing Software Agents with Monte Carlo Tree Search and
+Iterative Refinement}. ICLR 2025. \url{https://arxiv.org/abs/2410.20285}.
+\bibitem{star} E. Zelikman et al. \emph{STaR: Bootstrapping Reasoning With Reasoning}. NeurIPS 2022.
+\url{https://arxiv.org/abs/2203.14465}.
+\bibitem{lora} E.\,J. Hu et al. \emph{LoRA: Low-Rank Adaptation of Large Language Models}. ICLR 2022.
+\url{https://arxiv.org/abs/2106.09685}.
+\bibitem{swegym} J. Pan et al. \emph{Training Software Engineering Agents and Verifiers with SWE-Gym}. ICML 2025.
+\url{https://arxiv.org/abs/2412.21139}.
+\bibitem{swesmith} J. Yang et al. \emph{SWE-smith: Scaling Data for Software Engineering Agents}. NeurIPS 2025
+Datasets and Benchmarks. \url{https://arxiv.org/abs/2504.21798}.
+\bibitem{r2egym} N. Jain et al. \emph{R2E-Gym: Procedural Environments and Hybrid Verifiers for Scaling Open-Weights
+SWE Agents}. 2025. \url{https://arxiv.org/abs/2504.07164}.
+\bibitem{swerl} Y. Wei et al. \emph{SWE-RL: Advancing LLM Reasoning via Reinforcement Learning on Open Software
+Evolution}. NeurIPS 2025. \url{https://arxiv.org/abs/2502.18449}.
+\bibitem{swerebench} I. Badertdinov et al. \emph{SWE-rebench: An Automated Pipeline for Task Collection and
+Decontaminated Evaluation of Software Engineering Agents}. NeurIPS 2025 Datasets and Benchmarks.
+\url{https://arxiv.org/abs/2505.20411}.
+\bibitem{miller} E. Miller. \emph{Adding Error Bars to Evals: A Statistical Approach to Language Model Evaluations}.
+2024. \url{https://arxiv.org/abs/2411.00640}.
+\bibitem{bowyer} S. Bowyer, L. Aitchison, D.\,R. Ivanova. \emph{Position: Don't use the CLT in LLM evals with fewer
+than a few hundred datapoints}. 2025. \url{https://arxiv.org/abs/2503.01747}.
+\bibitem{solvedissues} Y. Wang, M. Pradel, Z. Liu. \emph{Are ``Solved Issues'' in SWE-bench Really Solved Correctly?
+An Empirical Study}. ICSE 2026. \url{https://arxiv.org/abs/2503.15223}.
+\bibitem{metr} METR. \emph{Recent Frontier Models Are Reward Hacking}. 2025.
+\url{https://metr.org/blog/2025-06-05-recent-reward-hacking}.
+\bibitem{evilgenie} J. Gabor, J. Lynch, J. Rosenfeld. \emph{EvilGenie: A Reward Hacking Benchmark}. 2025.
+\url{https://arxiv.org/abs/2511.21654}.
+\bibitem{sculley} D. Sculley et al. \emph{Position: AI Competitions Provide the Gold Standard for Empirical Rigor in
+GenAI Evaluation}. ICML 2025. \url{https://arxiv.org/abs/2505.00612}.
+\bibitem{noisestudy} fjcarmona78. \emph{Most Agent Improvements Are Noise: A Calibrated Study of a Gemma 4 31B
+Coding Agent}. Paper-track writeup, 2026. \url{https://github.com/fjcarmona78/gemma4-agent-noise-study}.
+\bibitem{ccc} \emph{Contain, Conform, Compare: A Red-Teamed Evaluation Kit for Small Coding Agents}. 2026.
+\url{https://arxiv.org/abs/2611.16485}.
+\bibitem{localscreen} rodriguescarson. \emph{What a Local Screen Could Not Tell Us: Measuring a Small Offline Coding
+Agent Under a Twelve-Hour Budget}. 2026. \url{https://github.com/rodriguescarson/gemma-swe-agent}.
+\bibitem{movingfailures} lspecian. \emph{Moving Failures Around: a small coding agent acts on information it is
+shown, not on instructions to find it}. Paper-track writeup, 2026. \url{https://github.com/lspecian/gemma4-moving-failures}.
+\bibitem{tokenbuyback} \emph{Every Tool Call Is a Token You Cannot Buy Back}. Paper-track writeup, 2026.
+\url{https://github.com/yosh95/g4-developer-agent-paper}.
+\bibitem{rubberstamp} \emph{Gemma 4 Gives Its Failing Patches Full Marks}. Paper-track writeup, 2026.
+\url{https://github.com/Vein05/gemma4-paper-track}.
+\bibitem{scaffolding} T. Toeda. \emph{Scaffolding Helps the Smallest Gemma 4 Agent, Not the Larger Ones}.
+Paper-track writeup and data, 2026. \url{https://zenodo.org/records/23834104}.
+\bibitem{lorathread} Kaggle discussion. \emph{LoRA experiments on the Gemma 4 Developer Agent} (results of adapters
+trained on Gemma's own and on larger models' trajectories). 2026.
+\url{https://www.kaggle.com/competitions/gemma-4-developer-agent/discussion/751596}.
+\bibitem{graphcomp} \emph{graphComp: post-training Gemma 4 31B into a SWE agent}. 2026.
+\url{https://github.com/SauravBellam/graphComp}.
+\end{thebibliography}

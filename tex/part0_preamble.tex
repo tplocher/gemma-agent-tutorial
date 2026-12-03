@@ -1,0 +1,63 @@
+\usepackage{fontspec}
+\setmainfont{Latin Modern Roman}
+\setsansfont{Latin Modern Sans}
+\setmonofont{Latin Modern Mono}
+\usepackage{microtype}
+\usepackage[a4paper,left=22mm,right=22mm,top=23mm,bottom=23mm,headheight=14pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx,longtable,array,graphicx}
+\usepackage{enumitem,xcolor,listings,fancyhdr,lastpage,needspace}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,fit,backgrounds,shapes.geometric}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{titlesec,xurl}
+\usepackage[hidelinks]{hyperref}
+\definecolor{ink}{HTML}{183449}
+\definecolor{accent}{HTML}{007E87}
+\definecolor{muted}{HTML}{536674}
+\definecolor{pale}{HTML}{F0F6F7}
+\definecolor{warm}{HTML}{FFF4EC}
+\definecolor{warmrule}{HTML}{EB6834}
+\definecolor{rulegray}{HTML}{CCD8DF}
+\definecolor{good}{HTML}{0B7A3E}
+\definecolor{bad}{HTML}{B3261E}
+\hypersetup{pdftitle={Building a Coding Agent with Gemma 4: a hands-on tutorial},pdfauthor={Thomas Plocher},
+ pdfsubject={Kaggle Gemma 4 Developer Agent competition: concepts, scorer, agent packages, local setup, evaluation, tuning}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\arraystretch}{1.18}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setlist[itemize]{leftmargin=1.3em,itemsep=2pt,topsep=3pt,parsep=0pt}
+\setlist[enumerate]{leftmargin=1.6em,itemsep=3pt,topsep=3pt,parsep=0pt}
+\titleformat{\part}[display]{\centering\Huge\bfseries\color{ink}}{\Large\color{accent}Part \thepart}{6pt}{}
+\titleformat{\section}{\Large\bfseries\color{ink}}{\thesection}{.65em}{}
+\titleformat{\subsection}{\large\bfseries\color{accent}}{\thesubsection}{.65em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{ink}}{\thesubsubsection}{.6em}{}
+\titlespacing*{\section}{0pt}{16pt}{5pt}
+\titlespacing*{\subsection}{0pt}{11pt}{3pt}
+\lstdefinestyle{code}{basicstyle=\ttfamily\footnotesize,backgroundcolor=\color{pale},
+ frame=single,rulecolor=\color{rulegray},framesep=5pt,breaklines=true,
+ columns=fullflexible,keepspaces=true,showstringspaces=false,aboveskip=6pt,belowskip=6pt,upquote=true,
+ commentstyle=\color{muted},keywordstyle=\color{ink}}
+\lstdefinestyle{py}{style=code,language=Python,numbers=left,numberstyle=\tiny\color{muted},numbersep=6pt,xleftmargin=10pt}
+\lstdefinestyle{sh}{style=code,language=bash}
+\lstdefinestyle{prompt}{style=code,basicstyle=\ttfamily\scriptsize}
+\lstset{style=code}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{muted}Building a coding agent with Gemma 4}
+\fancyhead[R]{\small\color{muted}\leftmark}
+\fancyfoot[R]{\small\thepage\ / \pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\sectionmark}[1]{\markboth{\thesection\ \ #1}{}}
+\newcommand{\tn}[1]{\nolinkurl{#1}}
+\newcommand{\keybox}[2]{\par\smallskip\begingroup\setlength{\fboxsep}{8pt}
+ \noindent\colorbox{pale}{\parbox{\dimexpr\linewidth-16pt\relax}{\textbf{\color{ink}#1}\par\smallskip #2}}\endgroup\par\smallskip}
+\newcommand{\warnbox}[2]{\par\smallskip\begingroup\setlength{\fboxsep}{8pt}
+ \noindent\colorbox{warm}{\parbox{\dimexpr\linewidth-16pt\relax}{\textbf{\color{warmrule}#1}\par\smallskip #2}}\endgroup\par\smallskip}
+\newcommand{\step}[1]{\par\needspace{3\baselineskip}\noindent\textbf{\color{accent}#1}\par}
+\newcommand{\up}{\textcolor{good}{$\blacktriangle$}}
+\newcommand{\dn}{\textcolor{bad}{$\blacktriangledown$}}
+\newcommand{\sectionbreak}{\needspace{12\baselineskip}}
+\newcommand{\subsectionbreak}{\needspace{6\baselineskip}}

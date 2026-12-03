@@ -1,0 +1,155 @@
+%======================================================================
+\section{The competition}\label{sec:competition}
+%======================================================================
+The Kaggle competition \emph{Google -- The Gemma 4 Developer Agent}~\cite{kaggle} evaluates coding agents built on
+Google's open Gemma~4 models~\cite{gemmacard}. Its special feature: you do not submit predictions or code, but a
+\emph{declarative agent package}, a few YAML and Markdown files that the scorer turns into an agent and runs on
+hidden tasks.
+
+\subsection{What you submit and how it is scored}
+\begin{tabularx}{\linewidth}{@{}P{30mm}Y@{}}
+\toprule
+Submission & \tn{submission.zip} with \tn{agent.yaml} at the root, plus prompts, configuration and optional LoRA
+adapters; no Python code is executed; total unpacked size below 3~GiB (Section~\ref{sec:package}).\\
+Model & One of four quantized Gemma~4 checkpoints (31B, 12B, E4B, E2B, each \tn{-it-qat-w4a16-ct}), the same for all
+agents of a submission. In our tests the 31B solved three times as many tasks as E4B.\\
+Hardware & The scorer serves the model with vLLM~\cite{vllm} on 4 NVIDIA L4 GPUs (24~GB each), context length
+32{,}768 tokens.\\
+Metric & Resolution rate: resolved tasks divided by all tasks.\\
+Time & 12 hours in total to produce the patches of all hidden tasks, including sandbox setup. Verification runs
+after that.\\
+Leaderboard & About 120 hidden tasks from private repositories; half count for the public leaderboard, half for the
+final ranking. One public task is therefore worth about 0.017.\\
+\bottomrule
+\end{tabularx}
+
+\subsection{The data}
+The competition data contain everything needed to run the scorer yourself:
+\begin{itemize}
+\item \tn{tasks.jsonl}: 129 public tasks from FastAPI (67), Rich (48), Requests (13) and HTTPX (1). Fields:
+ \tn{instance_id}, \tn{repo}, \tn{base_commit}, \tn{problem_statement}, \tn{hints_text}, \tn{patch} (reference
+ fix), \tn{test_patch}, \tn{created_at}.
+\item \tn{snapshots/}: one archive per task with the repository at its base commit (git history ends there).
+\item \tn{graphs/}, \tn{embeddings/}: a precomputed call graph and symbol embeddings per repository and commit, used
+ by the code-intelligence tools.
+\item \tn{wheels/} and \tn{sandbox/}: packages and the setup script used inside the task sandbox.
+\item \tn{sample_submission/}: an example package with a sub-agent and two LoRA adapters.
+\item \tn{HARNESS_README.md}~\cite{harnessreadme}: the scorer's documentation. Read it completely; this tutorial
+ refers to its sections.
+\end{itemize}
+The scorer's Python packages (\tn{swegemma}, \tn{adk-submission}, \tn{adk-eval-core}) and the pinned serving stack
+(vLLM, transformers) are published as the Kaggle dataset \tn{metric/gemma-4-developer-agent-wheelhouse}.
+
+\warnbox{The hidden tasks are harder than the public ones}{Final scores between 0.15 and 0.22 mean that an agent
+solved 9 to 13 of about 60 hidden tasks, while the same agents solve a third of the public tasks and about half of
+easier practice tasks. Expect small numbers and plan your evaluation accordingly (Section~\ref{sec:measuring}).}
+
+%======================================================================
+\section{The scorer, step by step}\label{sec:scorer}
+%======================================================================
+\subsection{Three libraries}
+\begin{tabularx}{\linewidth}{@{}P{30mm}Y@{}}
+\toprule
+\tn{adk-submission} & Compiles the package into a Google ADK agent~\cite{adk} without executing any submitted
+code; validates size, files and fields; starts and manages the vLLM server.\\
+\tn{adk-eval-core} & Sandboxes (Docker or subprocess), the three-tier file-editing engine, budget tracking,
+retry plugin, trajectory tracing.\\
+\tn{swegemma} & The SWE-bench-style harness: task lifecycle, the nine tools, the task prompt and nudges, patch
+extraction and verification. Also a command-line tool, \texttt{swegemma eval}.\\
+\bottomrule
+\end{tabularx}
+The agent itself runs in Google's Agent Development Kit (ADK)~\cite{adk}; model calls go through LiteLLM~\cite{litellm}
+to vLLM's OpenAI-compatible API.
+
+\subsection{The two-phase lifecycle of a task}\label{sec:lifecycle}
+\begin{center}
+\begin{tikzpicture}[
+ box/.style={draw=accent!65,fill=pale,rounded corners=2pt,align=left,text width=70mm,font=\small,inner sep=5pt},
+ arrow/.style={-{Latex[length=2mm]},thick,draw=accent}]
+ \node[box] (a) {\textbf{Phase 1 --- Container A (agent)}\\[2pt]
+ 1. extract snapshot at the base commit\\
+ 2. install the package editable; install test dependencies\\
+ 3. write \tn{pytest.ini} and \tn{conftest.py}; commit ``baseline''\\
+ 4. start the agent clock; send the task prompt\\
+ 5. agent loop: tool calls until submit, budget or 3 nudges\\
+ 6. patch $=$ \texttt{git diff} against baseline, test files removed};
+ \node[box,right=8mm of a] (b) {\textbf{Phase 2 --- Container B (verification)}\\[2pt]
+ 1. fresh snapshot, same setup, commit ``eval\_baseline''\\
+ 2. apply the patch (four fallback methods)\\
+ 3. reset every test and test-configuration file\\
+ 4. apply the hidden test patch\\
+ 5. run the required tests with pytest\\
+ 6. resolved $\Leftrightarrow$ exit code 0 and all required tests passed};
+ \draw[arrow] (a) -- node[above,font=\scriptsize]{patch} (b);
+\end{tikzpicture}
+\end{center}
+Both sandboxes run offline (no network, no \texttt{pip install}), with 4~GiB of memory and 2 CPUs. Sandbox setup does
+not count towards the agent's time budget, but it does count towards the 12-hour limit of the whole submission.
+
+\subsection{What the agent sees first}
+After the system prompt (your \tn{instruction}), the harness sends one user message with up to seven sections
+(\tn{HARNESS_README} 5.2): the repository name and problem statement; hints, if the task has any; the budgets;
+environment rules (command timeout, output limit, offline); standard instructions (work in \tn{/workspace}, verify,
+call \tn{submit_patch}); a note on the code-intelligence tools, if the graph and embedding files exist; and a
+directory listing of the repository (up to 200 entries). Tools that your agent does not declare are not mentioned.
+
+\subsection{The tools}
+\begin{tabularx}{\linewidth}{@{}P{50mm}cY@{}}
+\toprule\textbf{Tool} & \textbf{Counts} & \textbf{Behaviour}\\\midrule
+\tn{run_command(command)} & yes & Bash in \tn{/workspace}; stdout and stderr cut at 5{,}000 characters; per-command
+timeout.\\
+\texttt{read\_file(filepath, start, end)} & yes & At most 150 lines or 10{,}000 characters per call.\\
+\texttt{edit\_file(filepath, old, new)} & yes & Replace a unique text block; matching is exact, then
+whitespace-tolerant, then a token regex.\\
+\texttt{write\_file(filepath, content)} & yes & Create or overwrite a file.\\
+\tn{get_code_neighbors(node)} & yes & Callers and callees of a symbol in the precomputed call graph.\\
+\tn{search_similar_code(query)} & yes & Symbols most similar to a given symbol (precomputed embeddings).\\
+\tn{get_code_subgraph(nodes)} & yes & The call graph between a list of symbols.\\
+\tn{get_status()} & no & Calls and time used and remaining; patch state.\\
+\tn{submit_patch()} & no & Record the diff as the answer; the loop ends after the current turn.\\
+\bottomrule
+\end{tabularx}
+Tool results are JSON with \texttt{"status": "ok"} or \tn{"error"}. When a call budget of 20 or more has 10 or fewer
+calls left, every result carries a \tn{budget_warning}.
+
+\subsection{The loop and how it ends}
+The harness repeats ADK turns until one of these happens: the agent calls \tn{submit_patch} and finishes its turn;
+the call, turn or time budget is used up; or the model answers three times in a row without any tool call. In the
+last case it is ``nudged'' first, with a message chosen by the reason (a tool call cut off at the output-token
+limit, thinking that hit the limit, or a plain text answer). If the agent never submits, the harness takes the diff
+of the working tree anyway, so an unfinished but correct edit can still score.
+
+\subsection{Budgets and context management}\label{sec:budgets}
+\begin{tabularx}{\linewidth}{@{}P{48mm}P{58mm}Y@{}}
+\toprule\textbf{Setting} & \textbf{Default} & \textbf{Set by}\\\midrule
+\tn{max_tool_calls} & 100 & your \tn{eval_config.yaml}\\
+\tn{max_time_minutes} & 60 & your \tn{eval_config.yaml} (agent loop only)\\
+\tn{max_turns} & 500 & your \tn{eval_config.yaml}\\
+\tn{timeout_seconds} (per command) & 300 & your \tn{eval_config.yaml}\\
+event compaction & every 15 events, overlap 2, threshold 14{,}336 tokens, keep 5 & fixed by the scorer\\
+context cache & 2{,}048 tokens min., 1{,}800\,s, every 10 calls & fixed by the scorer\\
+model retries & 5, exponential back-off & fixed by the scorer\\
+\bottomrule
+\end{tabularx}
+The defaults are generous; the 12-hour limit is not. With about 120 tasks, the average task may take at most
+about 6 minutes including setup. Budgets are therefore the first thing to set (Section~\ref{sec:parameters}).
+
+\subsection{Patch extraction and verification}
+\begin{itemize}
+\item The patch is \texttt{git add -N . \&\& git diff} in \tn{/workspace}: new files are included. Scratch scripts belong
+ in \tn{/tmp}, otherwise they become part of the patch.
+\item Changes to test files (\tn{test_*.py}, \tn{*_test.py}, files under \tn{tests/}) and to test configuration
+ (\tn{conftest.py}, \tn{pytest.ini}, \tn{pyproject.toml}, \tn{setup.cfg}, \tn{tox.ini}, \ldots) are removed. The agent
+ must fix the library, not the tests.
+\item A task is resolved only if pytest exits with code 0, at least one test passed, none failed or errored, and
+ every required test ran and passed (not skipped).
+\end{itemize}
+
+\keybox{Practical rules that follow from the scorer}{%
+\begin{itemize}
+\item Keep tool output short: anything beyond 5{,}000 characters is cut, silently for \tn{cat}.
+\item Never edit tests to make them pass; such edits are discarded.
+\item Do not delete or change the harness's \tn{pytest.ini} and \tn{conftest.py}.
+\item Write scratch files to \tn{/tmp}.
+\item Keep \tn{edit_file} payloads small: a reply cut off at \tn{max_output_tokens} loses the tool call.
+\end{itemize}}

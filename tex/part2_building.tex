@@ -1,0 +1,300 @@
+%======================================================================
+\section{Anatomy of an agent package}\label{sec:package}
+%======================================================================
+\subsection{Layout}
+\begin{lstlisting}
+my_package/
+  agent.yaml              # required: the root agent
+  prompts/system.md       # the system prompt, pulled in with !include
+  configs/sampling.yaml   # generation settings, pulled in with !include
+  eval_config.yaml        # optional: per-task budgets
+  sub_agents/*.yaml       # optional: further agents (delegation, tools, workflows)
+  adapters/<name>/        # optional: PEFT LoRA (adapter_config.json + adapter_model.safetensors)
+\end{lstlisting}
+Allowed file types are \tn{.yaml}, \tn{.yml}, \tn{.md}, \tn{.txt}, \tn{.py} (only inside ADK skills), \tn{.json} and
+\tn{.safetensors}. Symlinks and paths that leave the package are rejected. \texttt{!include path} inserts a Markdown or
+text file as a string, or a YAML file as a structure.
+
+\subsection{\texorpdfstring{\tn{agent.yaml}}{agent.yaml}}
+The package used as the running example in this tutorial, our best-scoring configuration (its full prompt is in
+Appendix~\ref{app:package}):
+\lstinputlisting{../package/agent.yaml}
+\begin{tabularx}{\linewidth}{@{}P{38mm}Y@{}}
+\toprule\textbf{Field} & \textbf{Meaning}\\\midrule
+\tn{name} & Identifier of the agent.\\
+\tn{model} & The served model alias, e.g.\ \tn{gemma-4-31b-it-qat-w4a16-ct}.\\
+\tn{instruction} & The system prompt. ADK fills placeholders such as \texttt{\{problem\_description\}} from the session.\\
+\tn{tools} & Tool names from Section~\ref{sec:scorer}, or \tn{agent_tool} entries that wrap another agent as a tool.\\
+\tn{generate_content_config} & Sampling and thinking settings (below).\\
+\tn{adapter} & Name of a LoRA adapter under \tn{adapters/} for this agent.\\
+\tn{agent_class} & \tn{LlmAgent} (default), \tn{SequentialAgent}, \tn{ParallelAgent} or \tn{LoopAgent}; the latter
+three run \tn{sub_agents} in sequence, in parallel or repeatedly.\\
+\bottomrule
+\end{tabularx}
+The sample submission shows a two-agent design: the main agent edits and tests, and a read-only
+\tn{code_analyzer} agent, declared as an \tn{agent_tool} with \texttt{skip\_summarization: true}, explores the code so that
+its long file reads do not fill the main agent's context.
+
+\subsection{\texorpdfstring{Generation settings: \tn{configs/sampling.yaml}}{Generation settings: configs/sampling.yaml}}
+\lstinputlisting{../package/configs/sampling.yaml}
+\begin{itemize}
+\item \tn{temperature}, \tn{top_p}, \tn{top_k}: Google's recommended values for Gemma~4 are 1.0, 0.95 and
+ 64~\cite{unslothgemma}. With thinking on, the best configurations in this competition used temperature 0.2
+ (Section~\ref{sec:parameters}).
+\item \tn{max_output_tokens}: limit per model reply (default 16{,}384, maximum 32{,}768). A reply that reaches it
+ loses its unfinished tool call.
+\item \tn{thinking_config.thinking_budget}: tokens the model may spend reasoning before each reply; 0 switches
+ thinking off. vLLM enforces the budget during generation. This was the most effective setting in our experiments.
+\item \tn{thinking_config.include_thoughts}: \tn{true} keeps the thoughts in the conversation history (more context
+ used), \tn{false} discards them after each reply.
+\end{itemize}
+
+\subsection{\texorpdfstring{Budgets: \tn{eval_config.yaml}}{Budgets: eval-config.yaml}}
+\lstinputlisting{../package/eval_config.yaml}
+These four values override the scorer's defaults (Section~\ref{sec:budgets}) for every task.
+
+\subsection{The system prompt}
+The prompt is where most of an agent's behaviour is defined. Ours (Appendix~\ref{app:package}) is a procedure in six
+steps that reflects what we saw successful runs do:
+\begin{enumerate}
+\item \textbf{Localise} with focused searches (\texttt{grep -n} in a specific directory) and reads of line ranges;
+ look up callers and callees with \tn{get_code_neighbors} before editing.
+\item \textbf{Establish a check}: an existing test that exercises the behaviour, or a short inline assertion.
+\item \textbf{Manage calls and time} with \tn{get_status}.
+\item \textbf{Make a minimal edit} with exact anchors in \tn{edit_file}.
+\item \textbf{Verify}: compile, then run the one targeted test.
+\item \textbf{Review and submit}: \texttt{git diff --check}, \tn{submit_patch}, a short honest summary.
+\end{enumerate}
+Write the prompt for the model you have: short imperative sentences, concrete commands, and no rule that needs
+the model to count (Section~\ref{sec:casestudy}).
+
+\subsection{From files to a running agent}
+\begin{center}
+\begin{tikzpicture}[
+ box/.style={draw=accent!65,fill=pale,rounded corners=2pt,align=center,text width=30mm,minimum height=11mm,font=\small},
+ arrow/.style={-{Latex[length=2mm]},thick,draw=accent}, lab/.style={font=\scriptsize,color=muted,align=center}]
+ \node[box] (pkg) {package files};
+ \node[box,right=8mm of pkg] (compile) {\tn{compile_submission}\\(adk-submission)};
+ \node[box,right=8mm of compile] (agent) {ADK \tn{LlmAgent}\\prompt, tools, config};
+ \node[box,right=8mm of agent] (tools) {tools in\\Container A};
+ \node[box,below=10mm of agent] (llm) {LiteLLM client\\\tn{openai/<alias>}};
+ \node[box,left=8mm of llm] (vllm) {vLLM server\\Gemma 4 (+LoRA)};
+ \draw[arrow] (pkg) -- node[above,lab]{validate} (compile);
+ \draw[arrow] (compile) -- node[above,lab]{build} (agent);
+ \draw[arrow] ([yshift=2mm]agent.east) -- node[above,lab]{call} ([yshift=2mm]tools.west);
+ \draw[arrow] ([yshift=-2mm]tools.west) -- node[below,lab]{result} ([yshift=-2mm]agent.east);
+ \draw[arrow] ([xshift=-2mm]agent.south) -- node[left,lab]{messages} ([xshift=-2mm]llm.north);
+ \draw[arrow] ([xshift=2mm]llm.north) -- node[right,lab]{tool call} ([xshift=2mm]agent.south);
+ \draw[arrow] ([yshift=2mm]llm.west) -- node[above,lab]{request} ([yshift=2mm]vllm.east);
+ \draw[arrow] ([yshift=-2mm]vllm.east) -- node[below,lab]{reply} ([yshift=-2mm]llm.west);
+\end{tikzpicture}
+\end{center}
+vLLM formats the conversation with the model's chat template and parses Gemma's tool-call and reasoning syntax
+(\texttt{--tool-call-parser gemma4 --reasoning-parser gemma4}) back into structured calls. If your local server
+uses a different chat template or parser, your model sees a different prompt than in the scorer, and your
+measurements are not transferable. This is the most common source of misleading local results.
+
+%======================================================================
+\section{Working on Kaggle}\label{sec:kaggle}
+%======================================================================
+\subsection{Account and quotas}
+Join the competition and accept its rules; verify your phone number in the Kaggle account settings (needed for GPUs
+and Internet in notebooks). GPU time is limited per week (30 hours on 4$\times$L4 in our case); an open interactive
+session with a GPU counts as well, so stop it after starting a committed run.
+
+\subsection{Submitting a package}
+A submission is the output \tn{submission.zip} of a notebook. Submitting does not need a GPU: a CPU notebook that
+writes the package files and zips them takes about a minute; scoring then runs on Kaggle's side (several hours).
+Listing~\ref{lst:pack} packs a package folder and runs the basic checks; in a notebook, write the files with
+\tn{Path(...).write_text(...)} in one cell and call \tn{pack()} in the next.
+\lstinputlisting[style=py,caption={\tn{make_submission.py}: pack and check a package.},label=lst:pack,captionpos=b,
+ basicstyle=\ttfamily\scriptsize]{../code/make_submission.py}
+Print and keep the sha256 of every submitted zip: it is the only reliable link between a leaderboard entry and the
+exact files behind it.
+
+\subsection{Evaluating on Kaggle GPUs}
+A notebook with the inputs below reproduces the scorer's serving exactly:
+\begin{itemize}
+\item the competition data (\tn{gemma-4-developer-agent});
+\item the wheelhouse dataset \tn{metric/gemma-4-developer-agent-wheelhouse} (harness and vLLM wheels);
+\item the model \tn{google/gemma-4}, variant \tn{gemma-4-31b-it-qat-w4a16-ct}, version 2, mounted under
+ \tn{/kaggle/input/models/google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct/2};
+\item accelerator GPU L4$\times$4.
+\end{itemize}
+\warnbox{Internet is not available}{A notebook with the competition data attached cannot have Internet access.
+Install everything from the wheelhouse (\texttt{pip install --no-index --find-links \ldots}). Anything that needs
+the network, such as cloning repositories for practice tasks, goes into a separate notebook without the competition
+data; attach its output as an input.}
+The surest way to start vLLM with the scorer's settings is to let \tn{adk-submission} build the command:
+\begin{lstlisting}[style=py,numbers=none]
+from adk_submission.server import VllmConfig, VllmServer
+config = VllmConfig(model=MODEL_DIR, host="127.0.0.1", port=8000,
+                    tool_call_parser="gemma4", reasoning_parser="gemma4",
+                    reasoning_config={"reasoning_start_str": "<|channel>", "reasoning_end_str": "<channel|>"},
+                    max_model_len=32768, gpu_memory_utilization=0.9, tensor_parallel_size=4,
+                    enable_lora=False, scheduler_reserve_full_isl=False,
+                    extra_args=["--served-model-name", "gemma-4-31b-it-qat-w4a16-ct"])
+server = VllmServer(config)
+command, env = server.build_cmd(), server.build_env()   # start with subprocess.Popen(command, env=env)
+\end{lstlisting}
+The 31B model is ready after about five minutes. Then run tasks exactly as in Section~\ref{sec:local} (steps 4--8),
+with \texttt{-{}-max-num-seqs 16} to stay within GPU memory when several tasks run at once.
+
+\warnbox{The notebook image is not the scorer's sandbox}{Kaggle's notebook image has its own versions of many
+packages. Some public tasks fail their known fix there (in our case, older FastAPI tasks with a newer Starlette).
+Run the environment controls (step 4 below) on every machine and drop tasks that fail them.}
+
+%======================================================================
+\section{A local agent project, step by step}\label{sec:local}
+%======================================================================
+Kaggle's weekly GPU quota allows a few hundred task runs. A local setup removes that limit and lets you inspect every
+model request. The goal is a \emph{faithful copy of the scorer}: same harness, same prompt, same chat template, same
+budgets, same context management. Only then do local results predict the leaderboard.
+
+\subsection{What you need}
+\begin{itemize}
+\item \textbf{A machine that can serve Gemma 4 31B.} Either a Linux machine with NVIDIA GPUs (vLLM, as in the scorer)
+ or an Apple Silicon Mac with enough unified memory (MLX~\cite{mlxlm}). We used a MacBook Pro with M5 Max and
+ 128~GB; smaller configurations were not tested. The 4-bit weights alone take about 17--18~GB.
+\item Python 3.13 for the harness, \tn{uv} or \tn{pip}, git, about 30~GB of disk for model and data.
+\item A Kaggle account with an API token (\tn{~/.kaggle/kaggle.json}) and a Hugging Face account for the model.
+\end{itemize}
+
+\subsection{Project layout}
+\begin{lstlisting}
+agent-project/
+  harness/comp/          # competition data: tasks.jsonl, snapshots/, graphs/, embeddings/, wheels/, ...
+  harness/wheelhouse/    # swegemma, adk-submission, adk-eval-core, google-adk wheels
+  models/                # the model checkpoint (and its MLX conversion on a Mac)
+  packages/base/         # your agent package(s): agent.yaml, prompts/, configs/, eval_config.yaml
+  scripts/               # run_one_task.py, compare_arms.py, make_submission.py, ...
+  results/               # one folder per experiment
+  .venv-harness/         # Python 3.13 environment of the harness
+\end{lstlisting}
+
+\subsection{Step 1: Download data, harness and model}
+\begin{lstlisting}[style=sh]
+kaggle competitions download -c gemma-4-developer-agent -p harness && unzip -q harness/*.zip -d harness/comp
+kaggle datasets download -d metric/gemma-4-developer-agent-wheelhouse -p harness/wheelhouse --unzip
+hf download google/gemma-4-31B-it-qat-w4a16-ct --local-dir models/gemma-4-31B-it-qat-w4a16-ct
+\end{lstlisting}
+Compare the checkpoint's \tn{chat_template.jinja} with the one in the Kaggle model (version 2): they must be
+identical (we compared sha256 hashes).
+
+\subsection{Step 2: Install the harness}
+\begin{lstlisting}[style=sh]
+uv venv --python 3.13 .venv-harness
+uv pip install --python .venv-harness/bin/python --find-links harness/wheelhouse \
+  swegemma==0.2.11 adk-submission==0.2.13 adk-eval-core==0.1.0 google-adk==1.36.1 google-genai==2.11.0 \
+  litellm pytest pytest-timeout pyyaml
+.venv-harness/bin/python -c "import swegemma, adk_submission, adk_eval_core, google.adk; print('OK')"
+\end{lstlisting}
+Use the scorer's Python version (3.13). Python~3.13 removes the indentation of docstrings; the tool descriptions the
+model sees are generated from docstrings, so another Python version changes the prompt.
+
+\subsection{Step 3: Serve the model under the scorer's name}
+The harness asks for the model \tn{gemma-4-31b-it-qat-w4a16-ct} at \tn{http://127.0.0.1:8000/v1}.
+
+\emph{Linux with NVIDIA GPUs:} start vLLM with the scorer's flags (Section~\ref{sec:kaggle}), adjusting
+\tn{--tensor-parallel-size} to your GPUs:
+\begin{lstlisting}[style=sh]
+python -m vllm.entrypoints.openai.api_server --model models/gemma-4-31B-it-qat-w4a16-ct \
+  --served-model-name gemma-4-31b-it-qat-w4a16-ct --host 127.0.0.1 --port 8000 \
+  --tensor-parallel-size 4 --quantization compressed-tensors --language-model-only \
+  --max-model-len 32768 --max-num-seqs 16 --gpu-memory-utilization 0.9 \
+  --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4
+\end{lstlisting}
+
+\emph{Apple Silicon:} convert the checkpoint to MLX and serve it with \tn{mlx_lm.server}. Three details decide whether
+the local model behaves like the scorer's:
+\begin{itemize}
+\item \textbf{Exact weights.} The official checkpoint stores int4 weights with per-group scales. We converted them
+ into MLX's 4-bit format without requantising and checked every matrix (0 differing codes). A conversion from the
+ bfloat16 model would be a different model.
+\item \textbf{The official chat template}, passed with \tn{--chat-template}, and Gemma's tool-call format.
+\item \textbf{Two incompatibilities} of \tn{mlx_lm.server} with the harness: LiteLLM sends \tn{top_k} as a float
+ (\tn{64.0}), which the server rejects; and a requested model name that differs from the loaded path makes the
+ server load it again \emph{without} the LoRA adapter given on the command line. Both are patched in a small
+ wrapper script before the server starts.
+\end{itemize}
+The MLX server does not enforce a thinking budget; test thinking on vLLM. Check the server:
+\texttt{curl -s http://127.0.0.1:8000/v1/models}.
+
+\subsection{Step 4: Check the environment with known fixes}
+Before measuring an agent, prove that the environment can tell right from wrong. For every task: apply the
+reference fix (must pass) and no patch (must fail). Listing~\ref{lst:runone} (Appendix~\ref{app:code}) runs one task
+through the harness in either mode:
+\begin{lstlisting}[style=sh]
+.venv-harness/bin/python scripts/run_one_task.py reference rich_3052 --data harness/comp --out results/controls
+.venv-harness/bin/python scripts/run_one_task.py baseline  rich_3052 --data harness/comp --out results/controls
+\end{lstlisting}
+Keep only tasks that pass both checks. Typical reasons for failures: missing test dependencies (install the
+repository's test requirements into the harness environment, which the subprocess sandbox shares), package versions
+that differ from the scorer's, or tests that need the network.
+
+\subsection{Step 5: Run your agent on one task}
+\begin{lstlisting}[style=sh]
+.venv-harness/bin/python scripts/run_one_task.py agent rich_3052 --package packages/base --out results/first
+\end{lstlisting}
+\tn{run_one_task.py} builds the model client and the context management exactly as the scorer does. The harness's
+own command-line tool is a quick alternative,
+\begin{lstlisting}[style=sh]
+swegemma eval --tasks harness/comp/tasks.jsonl --snapshots-dir harness/comp/snapshots \
+  --submission-dir packages/base --results-dir results/cli --sandbox subprocess --task-id rich_3052
+\end{lstlisting}
+but it does not switch on the scorer's event compaction and context cache by default, so long runs behave
+differently.
+
+\subsection{Step 6: Read the trajectory}
+A results folder contains \tn{patches/<task>.patch}, \tn{test_outputs/<task>.log} (the verification pytest
+output), \tn{traces/trace_<task>.json} (every model step, thought, tool call and token count) and
+\tn{logs/<task>.log} (a readable transcript). Read some transcripts of failed runs before changing anything. In ours,
+three patterns explained most failures: the same command repeated many times; long exploration with the first edit
+only near the end of the budget; and edits in the wrong file.
+
+\subsection{Step 7: Scale up}
+Run many tasks in parallel (separate processes, one task each, results written per task so that an interrupted
+experiment can resume). Two adjustments for a slower local machine:
+\begin{itemize}
+\item \textbf{Time scale.} If your hardware generates more slowly than the scorer's GPUs, a 15-minute budget allows
+ less work. We divided the harness's elapsed-time measurement by a factor (2.5 for our Mac):
+ \begin{lstlisting}[style=py,numbers=none]
+import swegemma.context as c
+elapsed = c.SwegemmaContext.agent_elapsed_seconds.fget
+c.SwegemmaContext.agent_elapsed_seconds = property(lambda self: elapsed(self) / 2.5)
+\end{lstlisting}
+\item \textbf{Concurrency.} Measure throughput with 1, 2, 4 parallel tasks; beyond the server's decoding capacity,
+ runs only take longer.
+\end{itemize}
+Keep a Mac awake during long runs (\texttt{caffeinate -is}); sleep interrupts runs silently.
+
+\subsection{Step 8: Compare configurations}
+With runs at scale, compare two packages on the same tasks with repeated, interleaved runs and a paired test.
+Section~\ref{sec:measuring} explains why this matters and how to do it; Listing~\ref{lst:compare} implements it.
+
+%======================================================================
+\section{Practice tasks from merged pull requests}\label{sec:practice}
+%======================================================================
+129 public tasks from four repositories are too few to develop on without over-fitting to them, and the hidden tasks
+come from other repositories. Practice tasks can be built with the recipe of SWE-bench~\cite{swebench}, as SWE-Gym
+did at larger scale~\cite{swegym}; SWE-smith~\cite{swesmith} instead creates tasks by breaking tests synthetically.
+\begin{enumerate}
+\item \textbf{Choose repositories}: pure Python, a pytest test suite that runs offline, active development.
+\item \textbf{Find merged pull requests} that change both source and test files. Both merge commits and squash
+ merges (subject ending in ``(\#123)'') occur; take the PR title and description from the GitHub API.
+\item \textbf{Build the task}: base commit $=$ parent of the merge; \tn{patch} $=$ the source part of the diff;
+ \tn{test_patch} $=$ the test part; \tn{problem_statement} $=$ title and description. Use the competition's diff style.
+\item \textbf{Build the snapshot} like the scorer: \texttt{git fast-export} up to the base commit into a fresh repository,
+ so that no future commits are visible.
+\item \textbf{Build the code graph} in the competition's format (a call graph per commit, written as networkx
+ node-link JSON), otherwise the code-intelligence tools and their prompt section are missing.
+\item \textbf{Install the repository's test dependencies} and run the controls of step 4; keep only tasks that pass
+ both checks.
+\end{enumerate}
+From 12 repositories (attrs, click, flask, httpx, jinja, marshmallow, more-itertools, rich, sqlmodel, starlette,
+structlog, typer) we obtained 219 usable tasks out of 435 candidates (from 5\,\% usable for starlette to 90\,\% for more-itertools;
+jinja produced no candidates). Our agent passed about 37\,\% of its runs on them, close to its 32\,\% on the public tasks, but on a much broader
+set of code bases.
+
+\warnbox{Do not tune on the tasks you measure with}{Keep a set of tasks that is never used for prompt changes,
+training data or task selection, and report final comparisons on it.}

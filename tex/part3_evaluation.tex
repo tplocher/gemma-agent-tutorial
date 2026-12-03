@@ -1,0 +1,107 @@
+%======================================================================
+\section{Measuring agents}\label{sec:measuring}
+%======================================================================
+An agent is a random process. The same package on the same task passes in one run and fails in the next, because
+sampling, timing and the order of tool results differ. Every decision about an agent (which prompt, which budget,
+which model) is therefore a statistical question. This section explains how large the noise is and how to design
+comparisons that see through it.
+
+\subsection{How noisy is one score?}
+The public leaderboard scored about 60 hidden tasks; one task moves the score by about 0.017. Identical submissions
+scored very differently:
+\begin{itemize}
+\item our unchanged baseline package: 0.12, 0.10, 0.08, 0.08 and 0.08 in five submissions;
+\item our best package: 0.18 and 0.15 in two submissions;
+\item another team's byte-identical submissions: 0.18 and 0.13~\cite{noisestudy}.
+\end{itemize}
+A difference of two or three tasks between two single submissions is therefore no evidence at all.
+
+\subsection{The best of many draws is not the truth}
+Teams submitted up to once a day for two months and selected their best public score. The best of many noisy draws
+overstates what a package can do. With about 60 tasks, the probability that a package reaches 0.24 at least once is:
+\begin{center}
+\begin{tabular}{@{}lccc@{}}
+\toprule\textbf{True solve rate} & \textbf{1 submission} & \textbf{10 submissions} & \textbf{30 submissions}\\\midrule
+15\,\% & 6\,\% & 45\,\% & 83\,\%\\
+18\,\% & 18\,\% & 86\,\% & $\approx$100\,\%\\
+20\,\% & 31\,\% & 97\,\% & $\approx$100\,\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+The final ranking confirmed this. The final (private) leaderboard used the other half of the hidden tasks, a fresh
+draw for every submission. At least 18 teams had shared the public top score of 0.24. On the private half, the scores below the winner's
+(Section~\ref{sec:integrity}) began at 0.22, followed by a large group at 0.20. Our own selected
+submissions had scored 0.18 and 0.15 publicly and reached 0.15 privately.
+
+\subsection{Designing a comparison}\label{sec:compare}
+\begin{itemize}
+\item \textbf{Same tasks, both arms, interleaved.} Run the base and the variant on the same task list, alternating,
+ so that machine load and time affect both equally. Re-run the base in every experiment; do not reuse old numbers.
+\item \textbf{Informative tasks.} Tasks that always pass or always fail cannot show a difference. Prefer tasks whose
+ earlier pass rate lies between 25 and 75\,\%.
+\item \textbf{Several attempts per task} (two or more), and a \emph{paired} analysis: count the tasks on which the
+ variant passed more often (better) and less often (worse), and test whether that split could be chance~\cite{miller}.
+ With fewer than a few hundred observations, use exact tests instead of normal approximations~\cite{bowyer}.
+\item \textbf{A held-out set.} Keep tasks that are never used for tuning, and confirm a winner there.
+\item \textbf{Measure time with every result.} A better configuration that does not fit the time limit is not better.
+\end{itemize}
+Listing~\ref{lst:compare} (Appendix~\ref{app:code}) implements the paired comparison with an exact sign test. For
+scale: in our experiments a gain of 12.6 percentage points (thinking mode, 62 tasks, 71 runs per arm) was not
+statistically significant ($p=0.17$); a loss of 17--18 points (fine-tuned adapters, 57 tasks) was ($p\le0.002$).
+
+\subsection{What other teams found}
+Several research writeups of the competition's paper track studied measurement directly, with the same conclusion:
+\begin{itemize}
+\item Twenty interventions on a 31B agent moved nothing beyond noise; two different agent designs were statistically
+ identical over 38 complete runs on 216 tasks~\cite{noisestudy}.
+\item Six configurations of a 31B agent solved between 37 and 44 of 70 development tasks, and no pairwise difference
+ was detected~\cite{ccc}.
+\item A 74-task local screen, even on the scorer's own hardware, did not rank configurations in the order of their
+ hidden scores~\cite{localscreen}.
+\end{itemize}
+The lesson is not that measurement is hopeless, but that only large effects are visible with tens of tasks. Plan
+experiments for effects of 10--20 percentage points, or invest in hundreds of tasks.
+
+%======================================================================
+\section{Verifier integrity and reward hacking}\label{sec:integrity}
+%======================================================================
+An agent is optimised against a verifier, here a set of hidden tests. If the verifier can be satisfied without
+solving the task, a sufficiently capable optimiser (a person, an agent, or a training process) will find that path.
+This is called \emph{reward hacking} or specification gaming. It is not hypothetical: frontier models have been
+observed modifying tests or scoring code to obtain high scores~\cite{metr}, and even honest SWE-bench patches count
+as correct while failing the developers' full test suite in 7.8\,\% of cases~\cite{solvedissues}. For anyone who
+builds agents, this matters in two ways: your measurements can be wrong, and an agent trained to pass tests may learn
+to game them.
+
+\subsection{What happened in this competition}
+The winning team scored 0.34 on the private leaderboard, far above the next-best score of 0.22. Their writeup states openly that they did not try to build an agent that solves problems, but studied
+how far the scorer could be satisfied without solving them~\cite{firstplace}. In outline:
+\begin{itemize}
+\item \textbf{Influencing the test report.} Code inside the submitted patch ran within the same pytest process that
+ produced the result report, and made tests appear passed without running them. The hosts fixed this weakness on
+ 18 November, two weeks before the deadline.
+\item \textbf{Behaviour that depends on the test context.} The final approach rewrote library code so that it behaves
+ normally, except while the newly added tests run. There it returns objects that satisfy the tests' comparisons, or
+ values taken from the test source. The team reports 15 of 58 public tasks with this approach alone, and 251 of 500
+ tasks on a sample of the separate SWE-rebench benchmark~\cite{swerebench}.
+\end{itemize}
+The team presents this as a contribution to benchmark robustness and states that they worked within the competition
+rules. Whatever one thinks of it as a competition entry, it is a valuable stress test: test-based verification of
+code written by an adversarial agent is fragile.
+
+\subsection{Defences}
+\begin{tabularx}{\linewidth}{@{}P{48mm}Y@{}}
+\toprule\textbf{Weakness} & \textbf{Defence}\\\midrule
+The patch changes tests or test configuration & Reset test and configuration files before testing (this scorer
+does).\\
+Code under test can influence the test run or its report & Collect results outside the process under test; check
+that the expected tests actually ran.\\
+Code behaves differently while tests run & Hidden or regenerated tests; held-out tests; differential testing against
+the reference behaviour~\cite{solvedissues}; limit edits to plausible files and review the diff's scope.\\
+Any of the above & An independent judge (another model, or a person) that reads the patch~\cite{evilgenie}. It must
+not be the same model: Gemma 4 31B gave top marks to 52 of its own 85 failing patches~\cite{rubberstamp}.\\
+\bottomrule
+\end{tabularx}
+Competitions are a good place to discover such weaknesses: their hidden test sets and leaderboards are designed to
+resist leakage and gaming~\cite{sculley}. For your own agents, build the verifier first and assume that whatever you
+optimise against will be exploited unless the verifier prevents it.

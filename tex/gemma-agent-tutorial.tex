@@ -1,0 +1,65 @@
+% Building a coding agent with Gemma 4 -- tutorial, version 7
+% Build (in tex/): xelatex gemma-agent-tutorial.tex, three times. Reads ../code and ../package.
+\documentclass[11pt,a4paper]{article}
+\input{part0_preamble.tex}
+\begin{document}
+\thispagestyle{empty}
+{\small\bfseries\color{accent}A HANDS-ON TUTORIAL}\par
+\vspace{12mm}
+{\Huge\bfseries\color{ink}Building a Coding Agent\\[2mm] with Gemma 4}\par
+\vspace{5mm}
+{\LARGE An introduction to agent frameworks,\\[1mm] worked through the Kaggle Gemma 4 Developer Agent competition}\par
+\vspace{7mm}
+{\large\bfseries Thomas Plocher}\par
+{\small\color{muted}assisted by Claude (Anthropic)}\par
+\vspace{7mm}
+
+\keybox{What you will learn}{%
+\begin{itemize}
+\item How coding agents work, from a complete 75-line agent to the components every agent framework is built from.
+\item How Google's Agent Development Kit organises agents, runners, sessions, tools and hooks, and how a declarative
+ agent package becomes a running agent.
+\item How a real evaluation harness runs and grades an agent, step by step.
+\item How to set up a local project that reproduces the harness, build your own task sets, and compare agent
+ versions with sound statistics.
+\item Which parameters can be tuned, what changing them did in a real case study, and what other teams found.
+\item How evaluations can be gamed, and how to design verifiers that resist it.
+\item What you can reuse for your own agents, and which areas of agent development to study next.
+\end{itemize}}
+
+\keybox{Who it is for}{%
+Readers who are comfortable with Python, git, the command line and the basics of large language models (prompting,
+sampling, fine-tuning), but new to agentic systems. No knowledge of a specific agent framework, of vLLM or of the
+competition is assumed.}
+
+\keybox{How to read it}{%
+Part~I (Sections~\ref{sec:agents}--\ref{sec:scorer}) explains agents, agent frameworks and the competition's harness.
+Part~II (Sections~\ref{sec:package}--\ref{sec:practice}) is hands-on: the agent package, Kaggle, and a local project
+in eight steps. Part~III (Sections~\ref{sec:measuring}--\ref{sec:integrity}) is about evaluation: noise and
+verifier integrity. Part~IV (Sections~\ref{sec:parameters}--\ref{sec:further}) covers tuning, a case study, lessons,
+building your own agent, and further reading. The companion scripts (Appendix~\ref{app:code}) and the example package
+(Appendix~\ref{app:package}) are complete and can be used as a starting point.}
+
+\vfill
+{\small\color{muted}Version 1.0, December 2026. Text licensed under CC BY 4.0, code under the MIT License.\\
+Repository: \url{https://github.com/tplocher/gemma-agent-tutorial}. Based on the competition's harness \tn{swegemma} 0.2.11
+(\tn{adk-submission} 0.2.13, \tn{adk-eval-core} 0.1.0, \tn{google-adk} 1.36.1).}
+\clearpage
+\tableofcontents
+\clearpage
+
+\part{Foundations}
+\input{part1a_agents.tex}
+\input{part1b_framework.tex}
+\input{part1c_competition.tex}
+\clearpage
+\part{Building}
+\input{part2_building.tex}
+\clearpage
+\part{Evaluation}
+\input{part3_evaluation.tex}
+\clearpage
+\part{Tuning, results and next steps}
+\input{part4_results.tex}
+\input{part5_appendix.tex}
+\end{document}

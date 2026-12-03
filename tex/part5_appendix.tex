@@ -1,0 +1,25 @@
+\appendix
+%======================================================================
+\section{The example package}\label{app:package}
+%======================================================================
+The complete package used as the running example: configuration ``thinking 4{,}096'' of Section~\ref{sec:casestudy},
+our best public score (0.18). The settings follow the public notebook~\cite{budgetaware}; the prompt is ours.
+\subsection*{\tn{agent.yaml}}
+\lstinputlisting{../package/agent.yaml}
+\subsection*{\tn{configs/sampling.yaml}}
+\lstinputlisting{../package/configs/sampling.yaml}
+\subsection*{\tn{eval_config.yaml}}
+\lstinputlisting{../package/eval_config.yaml}
+\subsection*{\tn{prompts/system.md}}
+\lstinputlisting[style=prompt]{../package/prompts/system.md}
+
+%======================================================================
+\section{Companion code}\label{app:code}
+%======================================================================
+The scripts of this tutorial are in the folder \tn{code/} of the repository~\cite{repo}; the example package is in \tn{package/}. \tn{run_one_task.py} was
+tested in all three modes with \tn{swegemma} 0.2.11 on Python 3.13 (Linux, subprocess sandbox); \tn{mini_agent.py},
+\tn{make_submission.py} and \tn{compare_arms.py} need only the Python standard library.
+\lstinputlisting[style=py,caption={\tn{run_one_task.py}: one task through the official harness, scorer-faithful.},
+ label=lst:runone,captionpos=b,basicstyle=\ttfamily\scriptsize]{../code/run_one_task.py}
+\lstinputlisting[style=py,caption={\tn{compare_arms.py}: paired comparison with an exact sign test.},
+ label=lst:compare,captionpos=b,basicstyle=\ttfamily\scriptsize]{../code/compare_arms.py}

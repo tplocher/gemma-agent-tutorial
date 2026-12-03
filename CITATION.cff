@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this tutorial, please cite it as below."
+type: report
+title: "Building a Coding Agent with Gemma 4: An introduction to agent frameworks, worked through the Kaggle Gemma 4 Developer Agent competition"
+authors:
+  - family-names: Plocher
+    given-names: Thomas
+version: "1.0"
+date-released: "2026-12-03"
+license:
+  - CC-BY-4.0
+  - MIT
+repository-code: "https://github.com/tplocher/gemma-agent-tutorial"
+keywords:
+  - coding agents
+  - agent frameworks
+  - Gemma 4
+  - Google ADK
+  - SWE-bench
+  - evaluation
+  - Kaggle
