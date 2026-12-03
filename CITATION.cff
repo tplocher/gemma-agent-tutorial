@@ -5,6 +5,7 @@ authors:
   - family-names: Plocher
     given-names: Thomas
 version: "1.0.1"
+doi: 10.5281/zenodo.24775040
 date-released: "2026-12-03"
 license: CC-BY-4.0
 repository-code: "https://github.com/tplocher/gemma-agent-tutorial"
